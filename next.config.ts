@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   },
 
   cacheComponents: false,
-  partialPrefetching: true,
+  partialPrefetching: false,
 
   turbopack: {
     rules: {
