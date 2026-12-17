@@ -264,9 +264,12 @@ export default function ResultsManagementPage() {
     [subjects, activeSubjectId]
   );
 
-  const isEditable =
-    !selectedExam?.result_status ||
-    selectedExam.result_status === "DRAFT";
+  const currentStatus = selectedExam?.result_status || "DRAFT";
+
+  // Admins can edit until the examination is published.
+  const isEditable = Boolean(
+    selectedExam && currentStatus !== "PUBLISHED"
+  );
 
   const loadExaminations = useCallback(
     async (currentInstitutionId: string) => {
@@ -337,6 +340,7 @@ export default function ResultsManagementPage() {
         setStudents([]);
         setMarks({});
         setActiveSubjectId("");
+
         throw new Error(
           "This examination has no class assigned. Please assign a class first."
         );
@@ -386,8 +390,10 @@ export default function ResultsManagementPage() {
       if (resultsResponse.error) throw resultsResponse.error;
 
       const classSubjectRows = classSubjectsResponse.data || [];
+
       const enrollmentRows =
         (enrollmentsResponse.data || []) as EnrollmentRecord[];
+
       const setupRows = setupResponse.data || [];
 
       const subjectIds = exam.subject_id
@@ -411,6 +417,7 @@ export default function ResultsManagementPage() {
       ];
 
       let subjectRows: SubjectRecord[] = [];
+
       let studentRows: {
         id: string;
         full_name: string;
@@ -484,8 +491,7 @@ export default function ResultsManagementPage() {
           start_date: existingSetup?.start_date ?? null,
           end_date: existingSetup?.end_date ?? null,
           start_time: existingSetup?.start_time ?? null,
-          duration_minutes:
-            existingSetup?.duration_minutes ?? null,
+          duration_minutes: existingSetup?.duration_minutes ?? null,
           status: existingSetup?.status ?? null,
         };
       });
@@ -549,6 +555,7 @@ export default function ResultsManagementPage() {
       }
     } catch (err: unknown) {
       console.error("Results loading error:", err);
+
       setError(
         err instanceof Error
           ? err.message
@@ -620,6 +627,7 @@ export default function ResultsManagementPage() {
         await loadExaminations(currentInstitutionId);
       } catch (err: unknown) {
         console.error("Results page initialization error:", err);
+
         setError(
           err instanceof Error
             ? err.message
@@ -694,7 +702,7 @@ export default function ResultsManagementPage() {
     subjectId: string,
     value: string
   ) => {
-    if (!/^\d*\.?\d*$/.test(value)) return;
+    if (!isEditable || !/^\d*\.?\d*$/.test(value)) return;
 
     setMarks((current) => ({
       ...current,
@@ -707,6 +715,8 @@ export default function ResultsManagementPage() {
     field: "maximum_marks" | "passing_marks",
     value: string
   ) => {
+    if (!isEditable) return;
+
     const numericValue = value === "" ? 0 : Number(value);
 
     setSubjects((current) =>
@@ -719,7 +729,7 @@ export default function ResultsManagementPage() {
   };
 
   const saveSubjectSetup = async () => {
-    if (!selectedExam) return;
+    if (!selectedExam || !isEditable) return;
 
     if (isStandardExam) {
       setError(
@@ -778,6 +788,7 @@ export default function ResultsManagementPage() {
       setSuccess("Subject marks configuration saved successfully.");
     } catch (err: unknown) {
       console.error("Subject setup error:", err);
+
       setError(
         err instanceof Error
           ? err.message
@@ -789,7 +800,10 @@ export default function ResultsManagementPage() {
   };
 
   const saveAllMarks = async (): Promise<boolean> => {
-    if (!selectedExam) return false;
+    if (!selectedExam || !isEditable) {
+      setError("Published results cannot be edited.");
+      return false;
+    }
 
     if (subjects.length === 0 || students.length === 0) {
       setError("Subjects and students must be available before saving.");
@@ -878,7 +892,7 @@ export default function ResultsManagementPage() {
   };
 
   const handleSaveMarks = async () => {
-    if (!selectedExam) return;
+    if (!selectedExam || !isEditable) return;
 
     setSaving(true);
     setError("");
@@ -944,10 +958,63 @@ export default function ResultsManagementPage() {
           }
         });
 
-        return { ...subject, entered, passed, failed };
+        const total = students.length;
+
+        const subjectStatus =
+          currentStatus === "PUBLISHED"
+            ? "PUBLISHED"
+            : entered === 0
+              ? "NOT_STARTED"
+              : entered === total && total > 0
+                ? "COMPLETED"
+                : "IN_PROGRESS";
+
+        return {
+          ...subject,
+          entered,
+          passed,
+          failed,
+          total,
+          subjectStatus,
+        };
       }),
-    [subjects, students, marks]
+    [subjects, students, marks, currentStatus]
   );
+
+  const getSubjectTabClasses = (subjectStatus: string, isActive: boolean) => {
+    const base =
+      "rounded-lg border px-4 py-2.5 text-sm font-semibold transition";
+
+    if (subjectStatus === "PUBLISHED") {
+      return `${base} ${
+        isActive
+          ? "border-red-700 bg-red-600 text-white"
+          : "border-red-200 bg-red-50 text-red-800 hover:bg-red-100"
+      }`;
+    }
+
+    if (subjectStatus === "COMPLETED") {
+      return `${base} ${
+        isActive
+          ? "border-green-700 bg-green-600 text-white"
+          : "border-green-200 bg-green-50 text-green-800 hover:bg-green-100"
+      }`;
+    }
+
+    if (subjectStatus === "IN_PROGRESS") {
+      return `${base} ${
+        isActive
+          ? "border-amber-700 bg-amber-500 text-white"
+          : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+      }`;
+    }
+
+    return `${base} ${
+      isActive
+        ? "border-blue-700 bg-blue-600 text-white"
+        : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+    }`;
+  };
 
   const studentSummaries = useMemo(
     () =>
@@ -1088,6 +1155,7 @@ export default function ResultsManagementPage() {
       await loadExaminations(institutionId);
     } catch (err: unknown) {
       console.error("Result workflow error:", err);
+
       setError(
         err instanceof Error
           ? err.message
@@ -1098,11 +1166,8 @@ export default function ResultsManagementPage() {
     }
   };
 
-  const currentStatus = selectedExam?.result_status || "DRAFT";
-
   return (
     <main className="min-h-screen bg-gray-50">
-      {/* Header: Logo on left and Sign Out on right */}
       <header className="flex items-center justify-between border-b bg-white px-5 py-4 shadow-sm md:px-8">
         <Image
           src="/edify-logo.png"
@@ -1123,8 +1188,6 @@ export default function ResultsManagementPage() {
       </header>
 
       <div className="mx-auto max-w-7xl px-4 py-7 md:px-8">
-
-        {/* Back to Dashboard: simple text link below the header */}
         <button
           type="button"
           onClick={() => router.push("/admin")}
@@ -1134,7 +1197,6 @@ export default function ResultsManagementPage() {
           Back to Dashboard
         </button>
 
-        {/* Page title below Back to Dashboard */}
         <div className="mb-7">
           <p className="text-sm font-medium text-gray-500">
             Administration
@@ -1340,7 +1402,9 @@ export default function ResultsManagementPage() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-blue-600">Examination date range</p>
+                      <p className="text-blue-600">
+                        Examination date range
+                      </p>
                       <p className="font-semibold text-blue-950">
                         {formatDate(selectedExam.start_date)} –{" "}
                         {formatDate(selectedExam.end_date)}
@@ -1402,7 +1466,9 @@ export default function ResultsManagementPage() {
                               disabled={saving}
                               className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                             >
-                              {saving ? "Saving..." : "Save Subject Setup"}
+                              {saving
+                                ? "Saving..."
+                                : "Save Subject Setup"}
                             </button>
                           )}
                       </div>
@@ -1440,7 +1506,9 @@ export default function ResultsManagementPage() {
                                 <th className="px-4 py-3">Exam Date</th>
                                 <th className="px-4 py-3">Time</th>
                                 <th className="px-4 py-3">Duration</th>
-                                <th className="px-4 py-3">Schedule Status</th>
+                                <th className="px-4 py-3">
+                                  Schedule Status
+                                </th>
                               </tr>
                             </thead>
                             <tbody className="divide-y">
@@ -1543,10 +1611,11 @@ export default function ResultsManagementPage() {
                             Student Marks Entry
                           </h2>
                           <p className="mt-1 text-sm text-gray-500">
-                            Enter marks for the selected section. Choose
-                            All Sections to view the entire class.
+                            Enter and review marks subject by subject.
+                            Subject colours show class-wide completion.
                           </p>
                         </div>
+
                         {isEditable && (
                           <button
                             type="button"
@@ -1573,24 +1642,53 @@ export default function ResultsManagementPage() {
                         </span>
                       </div>
 
+                      <div className="mb-4 flex flex-wrap items-center gap-3 text-xs text-gray-600">
+                        <span className="font-semibold">
+                          Subject status:
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-3 w-3 rounded border border-gray-300 bg-white" />
+                          Not started
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-3 w-3 rounded bg-amber-400" />
+                          In progress
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-3 w-3 rounded bg-green-500" />
+                          Completed
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-3 w-3 rounded bg-red-500" />
+                          Published
+                        </span>
+                      </div>
+
                       {subjects.length > 0 && (
                         <div className="mb-5 flex flex-wrap gap-2">
-                          {subjects.map((subject) => (
-                            <button
-                              key={subject.subject_id}
-                              type="button"
-                              onClick={() =>
-                                setActiveSubjectId(subject.subject_id)
-                              }
-                              className={`rounded-lg border px-4 py-2 text-sm font-medium transition ${
-                                activeSubjectId === subject.subject_id
-                                  ? "border-blue-600 bg-blue-600 text-white"
-                                  : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
-                              }`}
-                            >
-                              {subject.name}
-                            </button>
-                          ))}
+                          {subjectSummary.map((subject) => {
+                            const isActive =
+                              activeSubjectId === subject.subject_id;
+
+                            return (
+                              <button
+                                key={subject.subject_id}
+                                type="button"
+                                onClick={() =>
+                                  setActiveSubjectId(subject.subject_id)
+                                }
+                                className={getSubjectTabClasses(
+                                  subject.subjectStatus,
+                                  isActive
+                                )}
+                              >
+                                <span>{subject.name}</span>
+                                <span className="ml-2 text-xs opacity-80">
+                                  {subject.entered}/{subject.total}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
 
@@ -1634,7 +1732,9 @@ export default function ResultsManagementPage() {
                                 <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                                   <tr>
                                     <th className="px-4 py-3">No.</th>
-                                    <th className="px-4 py-3">Student Name</th>
+                                    <th className="px-4 py-3">
+                                      Student Name
+                                    </th>
                                     <th className="px-4 py-3">Student ID</th>
                                     <th className="px-4 py-3">Section</th>
                                     <th className="px-4 py-3">Marks</th>
@@ -1680,7 +1780,10 @@ export default function ResultsManagementPage() {
                                           : "Fail";
 
                                     return (
-                                      <tr key={student.id}>
+                                      <tr
+                                        key={student.id}
+                                        className="hover:bg-gray-50"
+                                      >
                                         <td className="px-4 py-3 text-gray-500">
                                           {index + 1}
                                         </td>
@@ -1710,7 +1813,7 @@ export default function ResultsManagementPage() {
                                               )
                                             }
                                             placeholder="Enter marks"
-                                            className="w-32 rounded-lg border px-3 py-2 outline-none focus:border-blue-500 disabled:bg-gray-100"
+                                            className="w-32 rounded-lg border px-3 py-2 outline-none focus:border-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
                                           />
                                         </td>
                                         <td className="px-4 py-3 font-semibold text-gray-700">
@@ -1740,9 +1843,17 @@ export default function ResultsManagementPage() {
                       )}
 
                       {!isEditable && (
-                        <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                          Marks are locked because this examination is no
-                          longer in Draft status.
+                        <p className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                          This examination has been published. Marks and
+                          subject settings are locked in Results Management.
+                        </p>
+                      )}
+
+                      {isEditable && currentStatus !== "DRAFT" && (
+                        <p className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+                          Admin editing is available while results are
+                          under review or verified. Any corrections should
+                          be completed before publication.
                         </p>
                       )}
                     </section>
@@ -1801,10 +1912,11 @@ export default function ResultsManagementPage() {
                           Subject-wise Summary
                         </h3>
                         <div className="overflow-x-auto">
-                          <table className="w-full min-w-[550px] text-left text-sm">
+                          <table className="w-full min-w-[650px] text-left text-sm">
                             <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                               <tr>
                                 <th className="px-4 py-3">Subject</th>
+                                <th className="px-4 py-3">Status</th>
                                 <th className="px-4 py-3">Entered</th>
                                 <th className="px-4 py-3">Passed</th>
                                 <th className="px-4 py-3">Failed</th>
@@ -1815,6 +1927,27 @@ export default function ResultsManagementPage() {
                                 <tr key={subject.subject_id}>
                                   <td className="px-4 py-3 font-medium">
                                     {subject.name}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span
+                                      className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                        subject.subjectStatus === "PUBLISHED"
+                                          ? "bg-red-100 text-red-800"
+                                          : subject.subjectStatus === "COMPLETED"
+                                            ? "bg-green-100 text-green-800"
+                                            : subject.subjectStatus === "IN_PROGRESS"
+                                              ? "bg-amber-100 text-amber-800"
+                                              : "bg-gray-100 text-gray-700"
+                                      }`}
+                                    >
+                                      {subject.subjectStatus === "NOT_STARTED"
+                                        ? "Not Started"
+                                        : subject.subjectStatus === "IN_PROGRESS"
+                                          ? "In Progress"
+                                          : subject.subjectStatus === "COMPLETED"
+                                            ? "Completed"
+                                            : "Published"}
+                                    </span>
                                   </td>
                                   <td className="px-4 py-3">
                                     {subject.entered} / {students.length}
@@ -1916,6 +2049,7 @@ export default function ResultsManagementPage() {
                         {RESULT_STATUSES.map((status, index) => {
                           const currentIndex =
                             RESULT_STATUSES.indexOf(currentStatus);
+
                           const isComplete = index <= currentIndex;
 
                           return (
@@ -1979,7 +2113,9 @@ export default function ResultsManagementPage() {
                             disabled={saving}
                             className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                           >
-                            {saving ? "Processing..." : "Verify Results"}
+                            {saving
+                              ? "Processing..."
+                              : "Verify Results"}
                           </button>
                         )}
 
@@ -1990,13 +2126,16 @@ export default function ResultsManagementPage() {
                             disabled={saving}
                             className="rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
                           >
-                            {saving ? "Processing..." : "Publish Results"}
+                            {saving
+                              ? "Processing..."
+                              : "Publish Results"}
                           </button>
                         )}
 
                         {currentStatus === "PUBLISHED" && (
-                          <div className="rounded-lg bg-green-50 px-4 py-3 text-sm font-medium text-green-800">
-                            These results have been published.
+                          <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium text-green-800">
+                            These results have been published. Marks are
+                            locked in this interface.
                           </div>
                         )}
                       </div>
@@ -2007,6 +2146,22 @@ export default function ResultsManagementPage() {
                           must be entered before submission. Selecting one
                           section only filters the screen; it does not
                           change the class-wide approval process.
+                        </p>
+                      )}
+
+                      {currentStatus === "UNDER_REVIEW" && (
+                        <p className="mt-4 text-xs text-gray-500">
+                          Admins can continue correcting marks before
+                          verification and publication.
+                        </p>
+                      )}
+
+                      {currentStatus === "VERIFIED" && (
+                        <p className="mt-4 text-xs text-gray-500">
+                          Results are verified. Admins can make final
+                          corrections before publishing. Publishing makes
+                          the results visible to parents according to
+                          existing access permissions.
                         </p>
                       )}
                     </section>
